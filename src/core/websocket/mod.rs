@@ -300,6 +300,152 @@ impl WebSocketServer {
     }
 }
 
+// ============================================================
+// WebSocket Handshake Helpers
+// ============================================================
+//
+// The framework's HTTP server (`src/core/server.rs`) currently uses
+// hyper 1.x's `http1::Builder::serve_connection` with a `service_fn`
+// that returns a fully-buffered `Response<Full<Bytes>>`. Performing a
+// real WebSocket upgrade in that model requires switching to hyper's
+// `upgrade::on(req)` API and spawning a separate task to drive the
+// upgraded connection — a non-trivial refactor that is tracked as
+// future work.
+//
+// In the meantime, these helpers expose the RFC 6455 handshake
+// primitives so application code (or a future server refactor) can
+// perform the upgrade. They are pure functions over header values
+// and have no side effects, which makes them easy to unit-test.
+
+/// The RFC 6455 magic GUID appended to `Sec-WebSocket-Key` when
+/// computing `Sec-WebSocket-Accept`.
+const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+/// Returns `true` if the request looks like a WebSocket upgrade
+/// request (i.e. it has `Upgrade: websocket` and
+/// `Connection: upgrade` headers, case-insensitive).
+///
+/// This is the first check a WebSocket handler should perform.
+pub fn is_upgrade_request(headers: &std::collections::HashMap<String, String>) -> bool {
+    let upgrade = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("upgrade"))
+        .map(|(_, v)| v.to_ascii_lowercase());
+    let connection = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("connection"))
+        .map(|(_, v)| v.to_ascii_lowercase());
+    let has_upgrade = upgrade.as_deref() == Some("websocket");
+    let has_connection = connection
+        .as_deref()
+        .map(|c| c.split(',').any(|t| t.trim() == "upgrade"))
+        .unwrap_or(false);
+    has_upgrade && has_connection
+}
+
+/// Compute the `Sec-WebSocket-Accept` header value for the given
+/// `Sec-WebSocket-Key`. Returns `None` if the key is missing or
+/// invalid.
+///
+/// Per RFC 6455 §1.3:
+///   accept = base64(sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+pub fn compute_accept(key: &str) -> Option<String> {
+    use base64::Engine as _;
+    use sha1::Digest;
+    if key.is_empty() {
+        return None;
+    }
+    let mut hasher = sha1::Sha1::new();
+    hasher.update(key.as_bytes());
+    hasher.update(WS_GUID.as_bytes());
+    let digest = hasher.finalize();
+    Some(base64::engine::general_purpose::STANDARD.encode(digest))
+}
+
+/// Extract the `Sec-WebSocket-Key` header value from a request's
+/// header map (case-insensitive lookup).
+pub fn extract_key(headers: &std::collections::HashMap<String, String>) -> Option<String> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-key"))
+        .map(|(_, v)| v.clone())
+}
+
+/// Build a `101 Switching Protocols` response that completes the
+/// WebSocket handshake, given the request's `Sec-WebSocket-Key`.
+///
+/// Returns `None` if the key is missing or invalid (in which case
+/// the caller should return a 400 Bad Request).
+pub fn handshake_response(
+    headers: &std::collections::HashMap<String, String>,
+) -> Option<crate::core::http::Response> {
+    let key = extract_key(headers)?;
+    let accept = compute_accept(&key)?;
+    let mut resp = crate::core::http::Response::new(crate::core::http::StatusCode(101));
+    resp.headers
+        .insert("upgrade".to_string(), "websocket".to_string());
+    resp.headers
+        .insert("connection".to_string(), "Upgrade".to_string());
+    resp.headers
+        .insert("sec-websocket-accept".to_string(), accept);
+    // Subprotocol negotiation: echo the client's first offered
+    // subprotocol if present (RFC 6455 §1.9). This is a simplification
+    // — a real server would let the application choose.
+    if let Some(proto) = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("sec-websocket-protocol"))
+        .map(|(_, v)| v.split(',').next().unwrap_or("").trim())
+        .filter(|s| !s.is_empty())
+    {
+        resp.headers
+            .insert("sec-websocket-protocol".to_string(), proto.to_string());
+    }
+    Some(resp)
+}
+
+#[cfg(test)]
+mod handshake_tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_accept_known_vector() {
+        // RFC 6455 §4.2.2 example:
+        //   key  = "dGhlIHNhbXBsZSBub25jZQ=="
+        //   accept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        let accept = compute_accept("dGhlIHNhbXBsZSBub25jZQ==").unwrap();
+        assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
+    #[test]
+    fn test_is_upgrade_request() {
+        let mut h = std::collections::HashMap::new();
+        assert!(!is_upgrade_request(&h));
+        h.insert("upgrade".to_string(), "websocket".to_string());
+        h.insert("connection".to_string(), "Upgrade".to_string());
+        assert!(is_upgrade_request(&h));
+        // Case-insensitive
+        h.insert("upgrade".to_string(), "WEBSOCKET".to_string());
+        assert!(is_upgrade_request(&h));
+    }
+
+    #[test]
+    fn test_handshake_response() {
+        let mut h = std::collections::HashMap::new();
+        h.insert("upgrade".to_string(), "websocket".to_string());
+        h.insert("connection".to_string(), "Upgrade".to_string());
+        h.insert(
+            "sec-websocket-key".to_string(),
+            "dGhlIHNhbXBsZSBub25jZQ==".to_string(),
+        );
+        let resp = handshake_response(&h).expect("handshake should succeed");
+        assert_eq!(resp.status.0, 101);
+        assert_eq!(
+            resp.headers.get("sec-websocket-accept"),
+            Some(&"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=".to_string())
+        );
+    }
+}
+
 /// WebSocket event handler
 /// معالج أحداث WebSocket
 pub type WsEventHandler = Arc<dyn Fn(&WsMessage, &Connection) -> crate::NoorResult<()> + Send + Sync>;

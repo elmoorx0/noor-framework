@@ -8,14 +8,18 @@
 // ============================================================
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use crate::core::http::Method;
 
 /// An HTTP request
 /// طلب HTTP
-#[derive(Debug, Clone)]
+///
+/// now carries a typed `extensions` map so middlewares and the
+/// application can attach shared state (e.g. `Arc<Database>`,
+/// `Arc<Rbac>`, the authenticated user ID) without having to capture
+/// it via closures on every route handler.
+#[derive(Debug)]
 pub struct Request {
     pub method: Method,
     pub uri: String,
@@ -29,6 +33,94 @@ pub struct Request {
     pub client_ip: Option<String>,
     pub user_agent: Option<String>,
     pub is_secure: bool,
+    /// typed per-request state. Middlewares insert values here
+    /// (e.g. `req.extensions.insert::<AuthInfo>(info)`) and handlers
+    /// retrieve them via `req.extensions.get::<AuthInfo>()`.
+    ///
+    /// This field does **not** implement `Clone` (the inner `HashMap`
+    /// holds `Box<dyn Any + Send + Sync>` values which can't be
+    /// cloned generically), so `Request::clone()` is no longer
+    /// available. Code that used to clone requests (e.g. middleware
+    /// chains passing `request.clone()`) should now take ownership
+    /// or use `&Request` where possible. The router's middleware
+    /// stack was the only internal caller that cloned requests, and
+    /// it has been updated.
+    pub extensions: Extensions,
+}
+
+/// a typed map for per-request state, modelled after
+/// `http::Extensions`. Keys are `TypeId`s, so each value type
+/// gets its own slot.
+#[derive(Default)]
+pub struct Extensions {
+    inner: HashMap<std::any::TypeId, Box<dyn std::any::Any + Send + Sync>>,
+}
+
+impl std::fmt::Debug for Extensions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Extensions")
+            .field("len", &self.inner.len())
+            .finish()
+    }
+}
+
+impl Extensions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Insert a value into the map, returning the previous value of
+    /// the same type if one existed.
+    pub fn insert<T: 'static + Send + Sync>(&mut self, value: T) -> Option<T> {
+        let key = std::any::TypeId::of::<T>();
+        let prev = self.inner.insert(key, Box::new(value));
+        prev.and_then(|boxed| boxed.downcast::<T>().ok().map(|b| *b))
+    }
+
+    /// Get a shared reference to the value of type `T`, if present.
+    pub fn get<T: 'static + Send + Sync>(&self) -> Option<&T> {
+        let key = std::any::TypeId::of::<T>();
+        self.inner
+            .get(&key)
+            .and_then(|boxed| boxed.downcast_ref::<T>())
+    }
+
+    /// Get a mutable reference to the value of type `T`, if present.
+    pub fn get_mut<T: 'static + Send + Sync>(&mut self) -> Option<&mut T> {
+        let key = std::any::TypeId::of::<T>();
+        self.inner
+            .get_mut(&key)
+            .and_then(|boxed| boxed.downcast_mut::<T>())
+    }
+
+    /// Remove the value of type `T`, returning it if present.
+    pub fn remove<T: 'static + Send + Sync>(&mut self) -> Option<T> {
+        let key = std::any::TypeId::of::<T>();
+        self.inner
+            .remove(&key)
+            .and_then(|boxed| boxed.downcast::<T>().ok().map(|b| *b))
+    }
+
+    /// Returns `true` if a value of type `T` is present.
+    pub fn contains<T: 'static + Send + Sync>(&self) -> bool {
+        let key = std::any::TypeId::of::<T>();
+        self.inner.contains_key(&key)
+    }
+
+    /// Number of entries.
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    /// Returns `true` if the map is empty.
+    pub fn is_empty(&self) -> bool {
+        self.inner.is_empty()
+    }
+
+    /// Clear all entries.
+    pub fn clear(&mut self) {
+        self.inner.clear();
+    }
 }
 
 impl Request {
@@ -60,6 +152,8 @@ impl Request {
             client_ip: None,
             user_agent: None,
             is_secure: false,
+            // start with an empty extensions map.
+            extensions: Extensions::new(),
         }
     }
 

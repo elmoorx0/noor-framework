@@ -15,8 +15,8 @@ pub fn register_routes(router: &mut Router) {
     // Blog homepage
     router.get("/blog", |_req| {
         let posts = models::Post::all();
-        let categories = models::Category::all();
-        let popular = models::Post::popular(3);
+        let _categories = models::Category::all();
+        let _popular = models::Post::popular(3);
         
         let html = format!(
             r#"<html>

@@ -203,7 +203,7 @@ impl SagaOrchestrator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     
     #[test]
     fn test_saga_success() {

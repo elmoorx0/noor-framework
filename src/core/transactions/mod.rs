@@ -146,12 +146,16 @@ impl TransactionManager {
         }
         
         let mut transactions = self.transactions.lock();
-        
+
         if transactions.is_empty() {
             return Err(crate::NoorError::Database("No active transaction".to_string()));
         }
-        
-        let info = transactions.last_mut().unwrap();
+
+        // use `last_mut()` with `ok_or_else` instead of `unwrap()`
+        // — even though `is_empty()` was checked above, this is more
+        // robust and self-documenting.
+        let info = transactions.last_mut()
+            .ok_or_else(|| crate::NoorError::Database("No active transaction".to_string()))?;
         
         if info.state != TransactionState::Active {
             return Err(crate::NoorError::Database(
@@ -181,12 +185,16 @@ impl TransactionManager {
         }
         
         let mut transactions = self.transactions.lock();
-        
+
         if transactions.is_empty() {
             return Err(crate::NoorError::Database("No active transaction".to_string()));
         }
-        
-        let info = transactions.last_mut().unwrap();
+
+        // use `last_mut()` with `ok_or_else` instead of `unwrap()`
+        // — even though `is_empty()` was checked above, this is more
+        // robust and self-documenting.
+        let info = transactions.last_mut()
+            .ok_or_else(|| crate::NoorError::Database("No active transaction".to_string()))?;
         
         if info.state != TransactionState::Active {
             return Err(crate::NoorError::Database(
@@ -364,7 +372,7 @@ mod tests {
         
         assert!(!manager.in_transaction());
         
-        let id = manager.begin().unwrap();
+        let _id = manager.begin().unwrap();
         assert!(manager.in_transaction());
         assert_eq!(manager.depth(), 1);
         
@@ -475,7 +483,7 @@ mod tests {
     fn test_transaction_builder() {
         let manager = TransactionManager::new();
         
-        let id = TransactionBuilder::new(&manager)
+        let _id = TransactionBuilder::new(&manager)
             .isolation(IsolationLevel::Serializable)
             .read_only()
             .begin()

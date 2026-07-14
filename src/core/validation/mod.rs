@@ -227,16 +227,20 @@ impl Validator {
                 }
                 continue;
             }
-            
-            // التحقق من القيمة
-            for r in &rule.rules {
-                if let Some(err) = Self::validate_value(value.unwrap(), r) {
-                    result.add_error(&rule.field, &err);
+
+            // use `if let Some(v)` instead of `unwrap()` to avoid
+            // a potential panic if the logic above changes.
+            if let Some(v) = value {
+                // التحقق من القيمة
+                for r in &rule.rules {
+                    if let Some(err) = Self::validate_value(v, r) {
+                        result.add_error(&rule.field, &err);
+                    }
                 }
+
+                // إضافة للقيم المتحقق منها
+                result.validated.insert(rule.field.clone(), v.clone());
             }
-            
-            // إضافة للقيم المتحقق منها
-            result.validated.insert(rule.field.clone(), value.unwrap().clone());
         }
         
         result

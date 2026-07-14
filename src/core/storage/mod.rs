@@ -274,19 +274,68 @@ pub struct S3Config {
     pub public_url_prefix: Option<String>,
 }
 
-/// S3-compatible storage (simulated - real impl would use aws-sdk-s3)
-/// تخزين S3 (محاكى)
+/// S3-compatible storage.
+///
+/// when the `s3` feature is enabled, uses `rust-s3` to make real
+/// S3 API calls (supports AWS S3, MinIO, DigitalOcean Spaces, etc.).
+/// When disabled, falls back to an in-memory HashMap (for testing).
 pub struct S3Storage {
     config: S3Config,
-    /// In-memory simulation for demo purposes
+    #[cfg(feature = "s3")]
+    bucket: s3::Bucket,
+    #[cfg(not(feature = "s3"))]
     files: Arc<RwLock<std::collections::HashMap<String, Vec<u8>>>>,
 }
 
 impl S3Storage {
-    pub fn new(config: S3Config) -> Self {
-        Self {
-            config,
-            files: Arc::new(RwLock::new(std::collections::HashMap::new())),
+    pub fn new(config: S3Config) -> crate::NoorResult<Self> {
+        #[cfg(feature = "s3")]
+        {
+            use s3::{Bucket, Region};
+            use s3::creds::Credentials;
+
+            // Parse the region. If a custom endpoint is set (MinIO,
+            // DigitalOcean Spaces, etc.), use `Region::Custom`.
+            let region = if let Some(ref endpoint) = config.endpoint {
+                Region::Custom {
+                    region: config.region.clone(),
+                    endpoint: endpoint.clone(),
+                }
+            } else {
+                config.region
+                    .parse::<Region>()
+                    .unwrap_or(Region::UsEast1)
+            };
+
+            let credentials = Credentials::new(
+                Some(&config.key),
+                Some(&config.secret),
+                None, None, None,
+            ).map_err(|e| crate::NoorError::Internal(format!(
+                "S3 credentials error: {}", e
+            )))?;
+
+            let bucket = Bucket::new(&config.bucket, region, credentials)
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 bucket creation error: {}", e
+                )))?;
+
+            // Apply path-style if configured (required for MinIO).
+            let bucket = if config.use_path_style {
+                bucket.with_path_style()
+            } else {
+                bucket
+            };
+
+            Ok(Self { config, bucket })
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            Ok(Self {
+                config,
+                files: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            })
         }
     }
 }
@@ -294,70 +343,184 @@ impl S3Storage {
 #[async_trait]
 impl Storage for S3Storage {
     async fn read(&self, path: &str) -> crate::NoorResult<Vec<u8>> {
-        self.files
-            .read()
-            .get(path)
-            .cloned()
-            .ok_or_else(|| crate::NoorError::Internal(format!("File not found: {}", path)))
-    }
-    
-    async fn write(&self, path: &str, content: &[u8], _visibility: Visibility) -> crate::NoorResult<()> {
-        // In a real implementation: use aws-sdk-s3 to upload
-        self.files.write().insert(path.to_string(), content.to_vec());
-        Ok(())
-    }
-    
-    async fn delete(&self, path: &str) -> crate::NoorResult<bool> {
-        Ok(self.files.write().remove(path).is_some())
-    }
-    
-    async fn exists(&self, path: &str) -> crate::NoorResult<bool> {
-        Ok(self.files.read().contains_key(path))
-    }
-    
-    async fn metadata(&self, path: &str) -> crate::NoorResult<FileMetadata> {
-        let files = self.files.read();
-        if let Some(content) = files.get(path) {
-            Ok(FileMetadata {
-                path: path.to_string(),
-                size: content.len() as u64,
-                content_type: LocalStorage::guess_content_type(path),
-                last_modified: chrono::Utc::now().timestamp(),
-                etag: LocalStorage::compute_etag(content),
-                exists: true,
-            })
-        } else {
-            Ok(FileMetadata {
-                path: path.to_string(),
-                size: 0,
-                content_type: String::new(),
-                last_modified: 0,
-                etag: String::new(),
-                exists: false,
-            })
+        #[cfg(feature = "s3")]
+        {
+            let response = self.bucket.get_object(path)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 get_object error for `{}`: {}", path, e
+                )))?;
+            if response.status_code() == 404 {
+                return Err(crate::NoorError::Internal(format!(
+                    "File not found: {}", path
+                )));
+            }
+            Ok(response.to_vec())
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            self.files
+                .read()
+                .get(path)
+                .cloned()
+                .ok_or_else(|| crate::NoorError::Internal(format!("File not found: {}", path)))
         }
     }
-    
-    async fn list(&self, directory: &str) -> crate::NoorResult<Vec<String>> {
-        let files = self.files.read();
-        Ok(files
-            .keys()
-            .filter(|k| k.starts_with(directory))
-            .cloned()
-            .collect())
+
+    async fn write(&self, path: &str, content: &[u8], _visibility: Visibility) -> crate::NoorResult<()> {
+        #[cfg(feature = "s3")]
+        {
+            let _ = self.bucket.put_object(path, content)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 put_object error for `{}`: {}", path, e
+                )))?;
+            Ok(())
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            self.files.write().insert(path.to_string(), content.to_vec());
+            Ok(())
+        }
     }
-    
+
+    async fn delete(&self, path: &str) -> crate::NoorResult<bool> {
+        #[cfg(feature = "s3")]
+        {
+            let response = self.bucket.delete_object(path)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 delete_object error for `{}`: {}", path, e
+                )))?;
+            Ok(response.status_code() == 204 || response.status_code() == 200)
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            Ok(self.files.write().remove(path).is_some())
+        }
+    }
+
+    async fn exists(&self, path: &str) -> crate::NoorResult<bool> {
+        #[cfg(feature = "s3")]
+        {
+            let response = self.bucket.head_object(path)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 head_object error for `{}`: {}", path, e
+                )))?;
+            Ok(response.status_code() == 200)
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            Ok(self.files.read().contains_key(path))
+        }
+    }
+
+    async fn metadata(&self, path: &str) -> crate::NoorResult<FileMetadata> {
+        #[cfg(feature = "s3")]
+        {
+            let response = self.bucket.head_object(path)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 head_object error for `{}`: {}", path, e
+                )))?;
+
+            if response.status_code() == 200 {
+                Ok(FileMetadata {
+                    path: path.to_string(),
+                    size: response.content_length.unwrap_or(0),
+                    content_type: response.content_type
+                        .unwrap_or_else(|| LocalStorage::guess_content_type(path)),
+                    last_modified: response.last_modified
+                        .and_then(|s| chrono::DateTime::parse_from_rfc2822(&s).ok())
+                        .map(|dt| dt.timestamp())
+                        .unwrap_or(0),
+                    etag: response.etag.unwrap_or_default(),
+                    exists: true,
+                })
+            } else {
+                Ok(FileMetadata {
+                    path: path.to_string(),
+                    size: 0,
+                    content_type: String::new(),
+                    last_modified: 0,
+                    etag: String::new(),
+                    exists: false,
+                })
+            }
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            let files = self.files.read();
+            if let Some(content) = files.get(path) {
+                Ok(FileMetadata {
+                    path: path.to_string(),
+                    size: content.len() as u64,
+                    content_type: LocalStorage::guess_content_type(path),
+                    last_modified: chrono::Utc::now().timestamp(),
+                    etag: LocalStorage::compute_etag(content),
+                    exists: true,
+                })
+            } else {
+                Ok(FileMetadata {
+                    path: path.to_string(),
+                    size: 0,
+                    content_type: String::new(),
+                    last_modified: 0,
+                    etag: String::new(),
+                    exists: false,
+                })
+            }
+        }
+    }
+
+    async fn list(&self, directory: &str) -> crate::NoorResult<Vec<String>> {
+        #[cfg(feature = "s3")]
+        {
+            let prefix = if directory.ends_with('/') {
+                directory.to_string()
+            } else {
+                format!("{}/", directory)
+            };
+            let response = self.bucket.list(prefix.as_str(), None)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 list error for `{}`: {}", directory, e
+                )))?;
+            Ok(response
+                .contents
+                .iter()
+                .map(|obj| obj.key.clone())
+                .collect())
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            let files = self.files.read();
+            Ok(files
+                .keys()
+                .filter(|k| k.starts_with(directory))
+                .cloned()
+                .collect())
+        }
+    }
+
     async fn copy(&self, from: &str, to: &str) -> crate::NoorResult<()> {
         let content = self.read(from).await?;
         self.write(to, &content, Visibility::Private).await
     }
-    
+
     async fn move_file(&self, from: &str, to: &str) -> crate::NoorResult<()> {
         self.copy(from, to).await?;
         self.delete(from).await?;
         Ok(())
     }
-    
+
     async fn url(&self, path: &str) -> crate::NoorResult<String> {
         if let Some(ref prefix) = self.config.public_url_prefix {
             Ok(format!("{}/{}", prefix, path.trim_start_matches('/')))
@@ -368,12 +531,25 @@ impl Storage for S3Storage {
             ))
         }
     }
-    
-    async fn temporary_url(&self, path: &str, _expires_secs: u64) -> crate::NoorResult<String> {
-        // In a real implementation, generate a signed URL
-        self.url(path).await
+
+    async fn temporary_url(&self, path: &str, expires_secs: u64) -> crate::NoorResult<String> {
+        #[cfg(feature = "s3")]
+        {
+            let url = self.bucket.presign_get(path, expires_secs, None, None)
+                .await
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "S3 presign_get error for `{}`: {}", path, e
+                )))?;
+            Ok(url)
+        }
+
+        #[cfg(not(feature = "s3"))]
+        {
+            let _ = expires_secs;
+            self.url(path).await
+        }
     }
-    
+
     fn driver_name(&self) -> &str {
         "s3"
     }
@@ -476,7 +652,7 @@ mod tests {
             public_url_prefix: Some("https://cdn.example.com".to_string()),
         };
         
-        let storage = S3Storage::new(config);
+        let storage = S3Storage::new(config).unwrap();
         
         storage.write("test.txt", b"Hello, S3!", Visibility::Public).await.unwrap();
         

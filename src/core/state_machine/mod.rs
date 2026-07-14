@@ -7,9 +7,7 @@
 // إدارة سير العمل بالحالات والانتقالات.
 // ============================================================
 
-use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::RwLock;
 
 /// State machine definition
 #[derive(Clone)]

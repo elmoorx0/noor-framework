@@ -127,7 +127,7 @@ mod tests {
     struct CreateUserHandler;
     
     impl CommandHandler<CreateUser> for CreateUserHandler {
-        fn handle(&self, cmd: CreateUser) -> crate::NoorResult<i64> {
+        fn handle(&self, _cmd: CreateUser) -> crate::NoorResult<i64> {
             // محاكاة إنشاء مستخدم
             Ok(1)
         }

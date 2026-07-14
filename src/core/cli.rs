@@ -167,7 +167,7 @@ impl Cli {
             }),
         );
         
-        // build - Build for production
+        // build - Build for production (actually invokes cargo now)
         self.command(
             "build",
             "Build the project for production",
@@ -178,9 +178,25 @@ impl Cli {
                 } else {
                     "release"
                 };
-                
+
                 println!("Building Noor project with profile: {}", profile);
-                println!("Running: cargo build --{}", profile);
+                let status = std::process::Command::new("cargo")
+                    .args(["build", &format!("--{}", profile)])
+                    .status()
+                    .map_err(|e| {
+                        crate::NoorError::Internal(format!(
+                            "Failed to invoke `cargo build --{}`: {}",
+                            profile, e
+                        ))
+                    })?;
+
+                if !status.success() {
+                    return Err(crate::NoorError::Internal(format!(
+                        "`cargo build --{}` exited with non-zero status",
+                        profile
+                    )));
+                }
+                println!("✓ Build succeeded (profile: {})", profile);
                 Ok(())
             }),
         );
@@ -321,24 +337,109 @@ impl Cli {
             }),
         );
         
-        // routes - List all routes
+        // routes - List all registered routes (best-effort static scan).
+        // The router is defined in user code (`src/main.rs`), so the CLI
+        // can't enumerate routes without invoking the user's binary. We
+        // fall back to grepping `src/**/*.rs` for `router.get(` /
+        // `router.post(` / etc., which is at least useful out of the box.
         self.command(
             "routes",
-            "List all registered routes",
-            "noor routes",
-            Arc::new(|_args| {
-                println!("Registered routes:");
+            "List all registered routes (best-effort static scan)",
+            "noor routes [--src=src]",
+            Arc::new(|args| {
+                let src_dir = args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("--src=").map(|s| s.to_string()))
+                    .unwrap_or_else(|| "src".to_string());
+
+                println!("Scanning {} for route registrations...\n", src_dir);
+
+                let patterns = [
+                    ("GET ", "router.get"),
+                    ("POST ", "router.post"),
+                    ("PUT ", "router.put"),
+                    ("PATCH ", "router.patch"),
+                    ("DELETE ", "router.delete"),
+                    ("HEAD ", "router.head"),
+                    ("OPTIONS ", "router.options"),
+                ];
+
+                let mut found = 0usize;
+                let walker = walkdir::WalkDir::new(&src_dir)
+                    .into_iter()
+                    .filter_map(|e| e.ok())
+                    .filter(|e| {
+                        e.path().extension().map(|x| x == "rs").unwrap_or(false)
+                    });
+
+                for entry in walker {
+                    let path = entry.path();
+                    let content = match std::fs::read_to_string(path) {
+                        Ok(c) => c,
+                        Err(_) => continue,
+                    };
+                    for line in content.lines() {
+                        let trimmed = line.trim();
+                        for (label, needle) in &patterns {
+                            if trimmed.contains(needle) {
+                                let after = trimmed
+                                    .split_once(needle)
+                                    .map(|(_, rest)| rest.trim_start())
+                                    .unwrap_or("");
+                                let path_str = after
+                                    .strip_prefix('(')
+                                    .and_then(|s| s.trim_start().strip_prefix('"'))
+                                    .and_then(|s| s.split_once('"').map(|(p, _)| p))
+                                    .unwrap_or("(complex handler)");
+                                println!(
+                                    "{:8} {:<30}  {}",
+                                    label.trim(),
+                                    path_str,
+                                    path.display()
+                                );
+                                found += 1;
+                            }
+                        }
+                    }
+                }
+
+                if found == 0 {
+                    println!("(no route registrations found in {})", src_dir);
+                    println!();
+                    println!("Tip: routes are registered in user code, e.g.:");
+                    println!("    router.get(\"/\", handler);");
+                    println!("    router.post(\"/users\", handler);");
+                } else {
+                    println!("\nFound {} route(s).", found);
+                }
                 Ok(())
             }),
         );
-        
-        // test - Run tests
+
+        // test - Run tests (actually invokes `cargo test` now)
         self.command(
             "test",
-            "Run tests",
-            "noor test",
-            Arc::new(|_args| {
-                println!("Running tests...");
+            "Run the project's test suite via cargo",
+            "noor test [-- <cargo test args>]",
+            Arc::new(|args| {
+                println!("Running `cargo test`...");
+                let mut cmd = std::process::Command::new("cargo");
+                cmd.arg("test");
+                if !args.is_empty() {
+                    cmd.arg("--");
+                    cmd.args(args);
+                }
+                let status = cmd
+                    .status()
+                    .map_err(|e| {
+                        crate::NoorError::Internal(format!("Failed to invoke `cargo test`: {}", e))
+                    })?;
+                if !status.success() {
+                    return Err(crate::NoorError::Internal(
+                        "`cargo test` exited with non-zero status".to_string(),
+                    ));
+                }
+                println!("✓ Tests passed");
                 Ok(())
             }),
         );

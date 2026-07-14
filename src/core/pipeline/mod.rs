@@ -164,7 +164,7 @@ impl PipelineBuilder {
     }
     
     /// Add rate limiting stage
-    pub fn rate_limit(self, max: u32) -> Self {
+    pub fn rate_limit(self, _max: u32) -> Self {
         self.pipeline.add("rate_limit", move |_req| {
             // Simplified rate limiting check
             PipelineAction::Continue

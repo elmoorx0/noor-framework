@@ -7,7 +7,6 @@
 // تعبئة قاعدة البيانات للتطوير والاختبار.
 // ============================================================
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
@@ -181,10 +180,15 @@ pub struct Factory;
 impl Factory {
     /// Generate a fake user
     pub fn user(name: &str, email: &str) -> serde_json::Value {
+        // use a real Argon2id hash for the default password "password"
+        // instead of a placeholder string. This makes seeded users actually
+        // usable for login testing.
+        let password_hash = crate::core::security::Encryption::hash_password("password")
+            .unwrap_or_else(|_| "HASH_ERROR".to_string());
         serde_json::json!({
             "name": name,
             "email": email,
-            "password_hash": "$argon2id$example_hash_placeholder",
+            "password_hash": password_hash,
             "role": "user",
             "created_at": chrono::Utc::now().to_rfc3339(),
             "updated_at": chrono::Utc::now().to_rfc3339(),
@@ -246,5 +250,44 @@ mod tests {
         let user = Factory::user("John Doe", "john@example.com");
         assert_eq!(user["name"], "John Doe");
         assert_eq!(user["email"], "john@example.com");
+    }
+
+    // test that the password hash is a real Argon2id hash, not a
+    // placeholder string. Seeded users should be able to log in with
+    // the default password "password".
+    #[test]
+    fn test_factory_user_has_real_password_hash() {
+        let user = Factory::user("Alice", "alice@example.com");
+        let hash = user["password_hash"].as_str().expect("password_hash should be a string");
+
+        // Should NOT be the old placeholder.
+        assert_ne!(hash, "$argon2id$example_hash_placeholder");
+
+        // Should start with "$argon2id$" (Argon2id PHC format).
+        assert!(
+            hash.starts_with("$argon2id$"),
+            "password hash should be Argon2id format, got: {}",
+            &hash[..hash.len().min(30)]
+        );
+
+        // Should verify against "password".
+        assert!(
+            crate::core::security::Encryption::verify_password("password", hash),
+            "seeded user should verify with default password 'password'"
+        );
+
+        // Should NOT verify with wrong password.
+        assert!(
+            !crate::core::security::Encryption::verify_password("wrong", hash),
+            "seeded user should not verify with wrong password"
+        );
+    }
+
+    #[test]
+    fn test_factory_post() {
+        let post = Factory::post("Hello World", "Body text", 1);
+        assert_eq!(post["title"], "Hello World");
+        assert_eq!(post["content"], "Body text");
+        assert_eq!(post["author_id"], 1);
     }
 }

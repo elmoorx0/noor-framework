@@ -323,7 +323,7 @@ impl NotificationManager {
     }
     
     /// Send a notification
-    pub fn send(&self, mut notification: Notification) -> crate::NoorResult<()> {
+    pub fn send(&self, notification: Notification) -> crate::NoorResult<()> {
         let prefs = self.get_preferences(&notification.user_id);
         
         // Check if channel is enabled
@@ -421,7 +421,7 @@ impl NotificationManager {
 
 /// Predefined notification templates
 pub mod templates {
-    use super::*;
+    
     
     pub fn welcome(name: &str) -> (String, String) {
         (

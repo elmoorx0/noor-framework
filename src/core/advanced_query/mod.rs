@@ -7,8 +7,6 @@
 // منشئ استعلامات متقدم مع JOIN و subqueries و aggregations.
 // ============================================================
 
-use std::collections::HashMap;
-use serde::{Serialize, Deserialize};
 
 /// Advanced query builder extending the base QueryBuilder
 #[derive(Debug, Clone)]

@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
-use std::time::Instant;
 
 /// Span status
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

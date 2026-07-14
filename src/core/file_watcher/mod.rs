@@ -316,7 +316,7 @@ impl FileWatcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    
     
     #[test]
     fn test_file_watcher_creation() {

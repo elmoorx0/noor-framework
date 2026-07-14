@@ -98,7 +98,7 @@ fn test_session_gc_cleans_expired() {
 fn test_session_facade_set_get() {
     let mgr = test_session_mgr();
     let mut session = Session::new(mgr.clone());
-    let id = session.start().unwrap();
+    let _id = session.start().unwrap();
 
     session.set("count", 5).unwrap();
     let count: i64 = session.get("count").unwrap().unwrap();

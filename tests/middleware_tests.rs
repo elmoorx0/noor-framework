@@ -171,8 +171,13 @@ fn test_throttle_middleware_blocks_after_limit() {
     req.client_ip = Some("10.0.0.1".to_string());
 
     // First 3 requests should pass.
+    // P3: `Request` is no longer `Clone` (the new `extensions` field
+    // holds `Box<dyn Any>` values which can't be cloned generically).
+    // Rebuild the request each iteration instead.
     for _ in 0..3 {
-        let resp = router.dispatch(req.clone()).unwrap();
+        let mut r = Request::new(Method::Get, "/".to_string());
+        r.client_ip = Some("10.0.0.1".to_string());
+        let resp = router.dispatch(r).unwrap();
         assert_eq!(resp.status, StatusCode::OK);
     }
 
@@ -197,10 +202,13 @@ fn test_throttle_middleware_independent_per_ip() {
     router.get("/", |_req| Ok(Response::ok().text("ok")));
 
     // IP 1 exhausts its limit.
+    // P3: rebuild the request each iteration (Request is no longer Clone).
     let mut req1 = Request::new(Method::Get, "/".to_string());
     req1.client_ip = Some("10.0.0.1".to_string());
     for _ in 0..2 {
-        assert_eq!(router.dispatch(req1.clone()).unwrap().status, StatusCode::OK);
+        let mut r = Request::new(Method::Get, "/".to_string());
+        r.client_ip = Some("10.0.0.1".to_string());
+        assert_eq!(router.dispatch(r).unwrap().status, StatusCode::OK);
     }
     assert_eq!(
         router.dispatch(req1).unwrap().status,

@@ -12,7 +12,6 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 use ring::rand::{SecureRandom, SystemRandom};
 use crate::core::http::{Method, Request};
-use crate::NoorResult;
 
 /// CSRF token manager
 /// مدير رموز CSRF

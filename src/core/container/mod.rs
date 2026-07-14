@@ -205,7 +205,7 @@ impl Container {
     }
     
     /// Create a scoped container (for request-scoped services)
-    pub fn create_scope(&self) -> ScopedContainer {
+    pub fn create_scope(&self) -> ScopedContainer<'_> {
         ScopedContainer {
             parent: self,
             scoped_instances: Arc::new(RwLock::new(HashMap::new())),

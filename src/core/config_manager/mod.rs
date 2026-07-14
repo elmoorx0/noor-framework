@@ -8,10 +8,9 @@
 // ============================================================
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use parking_lot::RwLock;
-use serde::{Serialize, Deserialize};
 use serde_json::Value;
 
 /// Configuration source priority (higher number = higher priority)

@@ -10,9 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use parking_lot::RwLock;
+use std::path::Path;
 
 /// Main configuration structure
 /// هيكل الإعدادات الرئيسية
@@ -68,6 +66,41 @@ pub struct ServerConfig {
     pub upload_dir: String,
     /// Enable gzip compression
     pub compression: bool,
+    /// optional TLS configuration. When `Some`, the server will
+    /// terminate TLS itself using `tokio-rustls`. When `None`, the
+    /// server runs plain HTTP (the historical behaviour — put nginx
+    /// in front if you need TLS without this option).
+    #[serde(default)]
+    pub tls: Option<TlsConfig>,
+    /// enable HTTP/2. Only takes effect when `tls` is `Some`
+    /// (hyper's `http2::Builder` requires ALPN negotiation, which in
+    /// turn requires TLS). Plain-HTTP/2 (h2c) is not supported.
+    #[serde(default)]
+    pub http2: bool,
+    /// graceful shutdown timeout in seconds. When the server
+    /// receives SIGTERM/Ctrl+C, in-flight requests are given this
+    /// many seconds to finish before being forcibly dropped.
+    /// Default: 30 seconds.
+    #[serde(default = "default_graceful_shutdown_timeout")]
+    pub graceful_shutdown_timeout: u64,
+}
+
+/// TLS configuration for the HTTP server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsConfig {
+    /// Path to the PEM-encoded certificate chain (fullchain.pem).
+    pub cert_path: String,
+    /// Path to the PEM-encoded private key (privkey.pem).
+    pub key_path: String,
+    /// Optional: enable HTTP/2 via ALPN negotiation. Defaults to
+    /// `false` for backward compatibility — set to `true` to enable
+    /// h2 alongside TLS.
+    #[serde(default)]
+    pub enable_http2: bool,
+}
+
+fn default_graceful_shutdown_timeout() -> u64 {
+    30
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +185,12 @@ impl Default for Config {
                 static_dir: "public".to_string(),
                 upload_dir: "storage/uploads".to_string(),
                 compression: true,
+                // default to no TLS (plain HTTP) and no HTTP/2,
+                // preserving the historical behaviour. Users opt in
+                // via `noor.toml` or `ApplicationBuilder::with_tls`.
+                tls: None,
+                http2: false,
+                graceful_shutdown_timeout: default_graceful_shutdown_timeout(),
             },
             database: DatabaseConfig {
                 driver: DatabaseDriver::Sqlite,

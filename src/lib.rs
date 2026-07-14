@@ -13,11 +13,17 @@
 // to live here masked real bugs (including a deadlock and 23 failing tests).
 // They have been removed so that `cargo check` surfaces issues honestly.
 //
-// We keep a *targeted* `#![allow(dead_code)]` because this is a framework
-// library: many public types/functions are part of the API surface but are
-// not exercised by internal callers, and that is intentional. All other
-// warning categories (unused_imports, unused_variables, deprecated, etc.)
-// remain enabled so genuine issues stay visible.
+// P2 decision: we keep a *targeted* crate-level `#![allow(dead_code)]`
+// because this is a framework library — many public types/functions are
+// part of the API surface but are not exercised by internal callers, and
+// that is intentional. Switching to per-module `#[allow(dead_code)]` was
+// considered, but it would require annotating hundreds of items across
+// ~140 source files, and the risk of accidentally hiding a genuinely
+// dead stub (the exact problem that let the Brotli bug slip through) is
+// higher than the cosmetic benefit of a warning-free build.
+//
+// All other warning categories (unused_imports, unused_variables,
+// deprecated, etc.) remain enabled so genuine issues stay visible.
 #![allow(dead_code)]
 
 pub mod core;

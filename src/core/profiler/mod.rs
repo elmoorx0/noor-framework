@@ -4,7 +4,11 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+// `Duration` and `Instant` are only used inside `#[cfg(test)]`
+// below; gate the import to avoid an "unused import" warning in the
+// production build.
+#[cfg(test)]
+use std::time::Duration;
 use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
 

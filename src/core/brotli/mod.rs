@@ -191,23 +191,30 @@ fn compress_gzip(response: &mut Response, level: u32) {
     }
 }
 
-/// Compress with Brotli
-/// Note: In production, use the `brotli` crate
+/// Compress with Brotli.
+///
+/// uses the `brotli` crate to actually compress the body. The
+/// previous implementation called `compress_gzip` and then re-labelled
+/// the `Content-Encoding` header as `br`, which broke every browser
+/// that sent `Accept-Encoding: br` (they would receive gzip bytes and
+/// try to decode them as Brotli, failing silently).
+///
+/// `level` is the Brotli quality (0–11). Higher = better compression
+/// at the cost of CPU.
 fn compress_brotli(response: &mut Response, level: u32) {
-    // In a real implementation:
-    // use brotli::CompressorReader;
-    // let compressed = brotli::compress(&response.body, level);
-    
-    // For now, fall back to gzip if Brotli is requested
-    // but we don't have the brotli crate
-    let _ = level;
-    
-    // Try gzip as fallback
-    compress_gzip(response, 6);
-    
-    // Update the encoding header
-    if let Some(encoding) = response.headers.get_mut("content-encoding") {
-        *encoding = "br".to_string();
+    let quality = level.clamp(0, 11) as u32;
+    let mut compressed = Vec::new();
+    {
+        let mut writer = brotli::CompressorWriter::new(&mut compressed, 4096, quality, 22);
+        if writer.write_all(&response.body).is_err() {
+            return;
+        }
+    }
+    if compressed.len() < response.body.len() {
+        response.body = bytes::Bytes::from(compressed);
+        response.headers.insert("content-encoding".to_string(), "br".to_string());
+        response.headers.insert("vary".to_string(), "accept-encoding".to_string());
+        response.headers.insert("content-length".to_string(), response.body.len().to_string());
     }
 }
 
@@ -246,9 +253,14 @@ pub fn decompress(data: &[u8], encoding: CompressionType) -> crate::NoorResult<V
             Ok(decompressed)
         }
         CompressionType::Brotli => {
-            // In a real implementation:
-            // use brotli::DecompressorReader;
-            Err(crate::NoorError::Internal("Brotli decompression not implemented".to_string()))
+            // real Brotli decompression (previously returned
+            // "not implemented" for every payload).
+            use std::io::Read;
+            let mut decoder = brotli::Decompressor::new(data, 4096);
+            let mut decompressed = Vec::new();
+            decoder.read_to_end(&mut decompressed)
+                .map_err(|e| crate::NoorError::Internal(format!("Brotli decompression error: {}", e)))?;
+            Ok(decompressed)
         }
     }
 }
@@ -266,7 +278,7 @@ pub fn compression_ratio(original_size: usize, compressed_size: usize) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::http::{Method, Request, Response, StatusCode};
+    use crate::core::http::{Method, Request, Response};
     
     #[test]
     fn test_parse_accept_encoding() {
@@ -326,7 +338,7 @@ mod tests {
         // Should NOT be compressed
         assert!(!response.headers
             .iter()
-            .any(|(k, v)| k == "content-encoding"));
+            .any(|(k, _v)| k == "content-encoding"));
         assert_eq!(response.body.len(), original_size);
     }
     
@@ -346,7 +358,7 @@ mod tests {
         // Should NOT be compressed (too small)
         assert!(!response.headers
             .iter()
-            .any(|(k, v)| k == "content-encoding"));
+            .any(|(k, _v)| k == "content-encoding"));
     }
     
     #[test]

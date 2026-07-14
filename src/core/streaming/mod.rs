@@ -9,10 +9,8 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, BufReader, BufRead};
+use std::io::{Seek, SeekFrom, BufReader, BufRead};
 use std::path::Path;
-use std::sync::Arc;
-use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
 
 /// Range request

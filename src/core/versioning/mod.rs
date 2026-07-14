@@ -2,7 +2,6 @@
 // إصدارات الـ API | API Versioning
 // ============================================================
 
-use std::collections::HashMap;
 use parking_lot::RwLock;
 use std::sync::Arc;
 

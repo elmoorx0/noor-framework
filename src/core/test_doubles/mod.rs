@@ -13,7 +13,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
-use serde::{Serialize, Deserialize};
 
 /// Mock - records all interactions and verifies expectations
 pub struct Mock<T> {
@@ -33,10 +32,10 @@ struct Expectation {
 
 /// Actual invocation
 #[derive(Debug, Clone)]
-struct Invocation {
-    method: String,
-    args: Vec<serde_json::Value>,
-    timestamp: i64,
+pub struct Invocation {
+    pub method: String,
+    pub args: Vec<serde_json::Value>,
+    pub timestamp: i64,
 }
 
 impl<T> Mock<T> {

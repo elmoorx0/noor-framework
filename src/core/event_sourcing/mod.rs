@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
-use chrono::{DateTime, Utc};
 
 /// Domain event
 #[derive(Debug, Clone, Serialize, Deserialize)]

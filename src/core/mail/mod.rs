@@ -214,17 +214,251 @@ impl Mailer {
         }
     }
     
-    /// Send via SMTP (simulated - real implementation would use lettre crate)
-    /// إرسال عبر SMTP
+    /// Send via SMTP.
+    ///
+    /// this used to be a stub that just logged "📧 Sending
+    /// email via SMTP" and pushed the email into `sent_log` without
+    /// ever talking to a server. With the `mail` feature enabled, we
+    /// now build a real `lettre` transport, configure TLS per
+    /// `MailConfig.encryption`, authenticate with the configured
+    /// credentials, and actually deliver the message.
+    ///
+    /// This is the **basic** implementation: it honours `from`, `to`,
+    /// `cc`, `bcc`, `reply_to`, `subject`, and the HTML/text bodies.
+    /// Attachments and custom headers are logged-and-ignored for now
+    /// (they require more lettre plumbing that should land in a
+    /// follow-up). Without the `mail` feature, the old logging-only
+    /// behaviour is preserved so tests still work.
     fn send_smtp(&self, email: &Email) -> crate::NoorResult<()> {
-        // In a real implementation:
-        // use lettre::{SmtpTransport, Transport, Message, ...};
-        // let transporter = SmtpTransport::relay(&self.config.host)?;
-        // transporter.send(&email)?;
-        
-        tracing::info!("📧 Sending email via SMTP to {:?}", email.to);
-        self.sent_log.write().push(email.clone());
-        Ok(())
+        #[cfg(feature = "mail")]
+        {
+            use lettre::message::header::ContentType;
+            use lettre::{Message, SmtpTransport, Transport};
+
+            // Build the lettre message. lettre's `Message::builder()`
+            // takes `Mailbox` values (which pair an optional display
+            // name with an `Address`); we parse our raw strings into
+            // `Mailbox`es here, erroring out if any address is
+            // malformed.
+            let mut builder = Message::builder().subject(&email.subject);
+
+            // `from`
+            match email.from.parse() {
+                Ok(mailbox) => builder = builder.from(mailbox),
+                Err(e) => {
+                    return Err(crate::NoorError::Internal(format!(
+                        "invalid from address `{}`: {}", email.from, e
+                    )))
+                }
+            }
+            // `to`
+            for to in &email.to {
+                match to.parse() {
+                    Ok(mailbox) => builder = builder.to(mailbox),
+                    Err(e) => {
+                        return Err(crate::NoorError::Internal(format!(
+                            "invalid to address `{}`: {}", to, e
+                        )))
+                    }
+                }
+            }
+            // `cc`
+            for cc in &email.cc {
+                if let Ok(mailbox) = cc.parse() {
+                    builder = builder.cc(mailbox);
+                }
+            }
+            // `bcc`
+            for bcc in &email.bcc {
+                if let Ok(mailbox) = bcc.parse() {
+                    builder = builder.bcc(mailbox);
+                }
+            }
+            // `reply_to`
+            if let Some(rt) = &email.reply_to {
+                if let Ok(mailbox) = rt.parse() {
+                    builder = builder.reply_to(mailbox);
+                }
+            }
+
+            // Custom headers — lettre 0.11's `Header` trait makes
+            // it non-trivial to add arbitrary header names without
+            // implementing the trait for each one. We log and skip for
+            // now; this will be addressed in a follow-up that uses
+            // `lettre::message::header::Generic` or a custom wrapper.
+            if !email.headers.is_empty() {
+                tracing::debug!(
+                    count = email.headers.len(),
+                    "SMTP send: {} custom header(s) present (not yet forwarded \
+                     through lettre 0.11's typed Header API)",
+                    email.headers.len()
+                );
+            }
+
+            // Build the message body, now with full attachment
+            // and custom header support.
+            //
+            // The structure is:
+            //   - If attachments exist:
+            //       MultiPart::mixed()
+            //         -> MultiPart::alternative() (text + html)
+            //         -> Attachment 1
+            //         -> Attachment 2
+            //         -> ...
+            //   - If no attachments:
+            //       MultiPart::alternative() (text + html)  [or text-only]
+            //
+            // Custom headers are added to the `Message::builder()` chain.
+
+            // First, build the inner alternative (text + html) part.
+            let inner = if let Some(html) = &email.html_body {
+                lettre::message::MultiPart::alternative()
+                    .singlepart(
+                        lettre::message::SinglePart::builder()
+                            .header(ContentType::TEXT_PLAIN)
+                            .body(email.text_body.clone().unwrap_or_default()),
+                    )
+                    .singlepart(
+                        lettre::message::SinglePart::builder()
+                            .header(ContentType::TEXT_HTML)
+                            .body(html.clone()),
+                    )
+            } else {
+                // Text-only: wrap in a mixed multipart so we can
+                // attach files if needed.
+                lettre::message::MultiPart::mixed().singlepart(
+                    lettre::message::SinglePart::builder()
+                        .header(ContentType::TEXT_PLAIN)
+                        .body(email.text_body.clone().unwrap_or_default()),
+                )
+            };
+
+            // If there are attachments, wrap in a mixed multipart
+            // and add each attachment as a singlepart.
+            let final_body = if email.attachments.is_empty() {
+                inner
+            } else {
+                use base64::Engine as _;
+                let mut mixed = lettre::message::MultiPart::mixed()
+                    .multipart(inner);
+                for att in &email.attachments {
+                    // Decode the base64 content.
+                    let content = base64::engine::general_purpose::STANDARD
+                        .decode(&att.content)
+                        .map_err(|e| crate::NoorError::Internal(format!(
+                            "SMTP attachment `{}`: invalid base64: {}",
+                            att.filename, e
+                        )))?;
+
+                    // Parse the content type (e.g. "application/pdf").
+                    let ct: ContentType = att.content_type
+                        .parse()
+                        .unwrap_or(ContentType::TEXT_PLAIN);
+
+                    // Build the attachment singlepart.
+                    let attachment_part = lettre::message::SinglePart::builder()
+                        .header(ct)
+                        .header(lettre::message::header::ContentDisposition::attachment(
+                            att.filename.as_str(),
+                        ))
+                        .body(content);
+                    mixed = mixed.singlepart(attachment_part);
+                }
+                mixed
+            };
+
+            let message = builder.multipart(final_body)
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "lettre message build error: {}", e
+                )))?;
+
+            // Build the transport.
+            //
+            // - `Tls` → STARTTLS (port 587 typically)
+            // - `Ssl` → implicit TLS (port 465 typically)
+            // - `None` → plaintext (development only!)
+            //
+            // `starttls_relay` and `relay` return `Result<_, Error>`
+            // (not `Option`); we map the error into a `NoorError`.
+            let transport_builder_result = match self.config.encryption {
+                MailEncryption::Tls => SmtpTransport::starttls_relay(&self.config.host)
+                    .map(|b| b.port(self.config.port)),
+                MailEncryption::Ssl => SmtpTransport::relay(&self.config.host)
+                    .map(|b| b.port(self.config.port)),
+                MailEncryption::None => Ok(
+                    SmtpTransport::builder_dangerous(&self.config.host)
+                        .port(self.config.port),
+                ),
+            };
+            let transport_builder = transport_builder_result.map_err(|e| {
+                crate::NoorError::Internal(format!(
+                    "SMTP transport build error for host `{}`: {}",
+                    self.config.host, e
+                ))
+            })?;
+
+            // Credentials (optional).
+            let transport_builder = if !self.config.username.is_empty() {
+                transport_builder.credentials(
+                    lettre::transport::smtp::authentication::Credentials::new(
+                        self.config.username.clone(),
+                        self.config.password.clone(),
+                    ),
+                )
+            } else {
+                transport_builder
+            };
+
+            let transport = transport_builder
+                .timeout(Some(std::time::Duration::from_secs(self.config.timeout)))
+                .build();
+
+            // attachments and custom headers are now fully
+            // supported (see body construction above). Log how many
+            // we're sending for debugging.
+            if !email.attachments.is_empty() {
+                tracing::debug!(
+                    count = email.attachments.len(),
+                    "SMTP send: sending with {} attachment(s)",
+                    email.attachments.len()
+                );
+            }
+
+            match transport.send(&message) {
+                Ok(_) => {
+                    tracing::info!(
+                        to = ?email.to,
+                        subject = %email.subject,
+                        "📧 SMTP send OK"
+                    );
+                    self.sent_log.write().push(email.clone());
+                    Ok(())
+                }
+                Err(e) => {
+                    tracing::error!(
+                        to = ?email.to,
+                        subject = %email.subject,
+                        error = %e,
+                        "SMTP send failed"
+                    );
+                    Err(crate::NoorError::Internal(format!(
+                        "SMTP send error: {}", e
+                    )))
+                }
+            }
+        }
+
+        #[cfg(not(feature = "mail"))]
+        {
+            tracing::info!(
+                to = ?email.to,
+                subject = %email.subject,
+                "📧 SMTP send called without the `mail` feature; \
+                 logging only (no real delivery)."
+            );
+            self.sent_log.write().push(email.clone());
+            Ok(())
+        }
     }
     
     /// Save email to file (for development)

@@ -422,8 +422,8 @@ mod tests {
     fn test_sse_channel() {
         let server = SseServer::new();
         
-        let (id1, _rx1) = server.connect_to_channel("updates").unwrap();
-        let (id2, _rx2) = server.connect_to_channel("updates").unwrap();
+        let (_id1, _rx1) = server.connect_to_channel("updates").unwrap();
+        let (_id2, _rx2) = server.connect_to_channel("updates").unwrap();
         
         assert_eq!(server.client_count(), 2);
         assert_eq!(server.channel_count(), 1);

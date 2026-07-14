@@ -331,7 +331,7 @@ fn split_statements(sql: &str) -> Vec<String> {
                 current.push(c);
                 current.push(chars.next().unwrap()); // consume '*'
                 let mut prev = '\0';
-                while let Some(&next) = chars.peek() {
+                while let Some(&_next) = chars.peek() {
                     let n = chars.next().unwrap();
                     current.push(n);
                     if prev == '*' && n == '/' {

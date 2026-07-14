@@ -11,7 +11,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
-use serde::{Serialize, Deserialize};
 
 // ============= Command Side =============
 
@@ -217,7 +216,7 @@ mod tests {
     struct CreateUserHandler;
     
     impl CommandHandler<CreateUserCommand> for CreateUserHandler {
-        fn handle(&self, cmd: CreateUserCommand) -> crate::NoorResult<i64> {
+        fn handle(&self, _cmd: CreateUserCommand) -> crate::NoorResult<i64> {
             // Simulate user creation
             Ok(1)
         }

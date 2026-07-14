@@ -261,7 +261,7 @@ mod tests {
     fn test_webhook_manager() {
         let manager = WebhookManager::new();
         
-        let id = manager.create(
+        let _id = manager.create(
             "https://example.com/webhook",
             vec!["user.created".to_string()],
             Some("secret".to_string()),

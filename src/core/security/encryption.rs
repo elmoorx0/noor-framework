@@ -8,7 +8,6 @@
 // ============================================================
 
 use ring::aead;
-use ring::pbkdf2;
 use ring::rand::{SecureRandom, SystemRandom};
 use argon2::{self, Algorithm, Argon2, Version, Params};
 use constant_time_eq::constant_time_eq;

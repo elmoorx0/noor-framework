@@ -2,7 +2,6 @@
 // Logging Middleware - middleware التسجيل
 // ============================================================
 
-use std::sync::Arc;
 use std::time::Instant;
 use crate::core::http::{Request, Response};
 

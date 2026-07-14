@@ -6,7 +6,19 @@
 // ============================================================
 
 use std::collections::HashMap;
+use once_cell::sync::Lazy;
 use regex::Regex;
+
+/// Pre-compiled regex patterns for input validation.
+/// Compiled once via `Lazy`, reused on every call.
+static EMAIL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$").unwrap());
+static URL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^https?://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/.*)?$").unwrap());
+static UUID_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$").unwrap());
+static PHONE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^\+?[0-9]{10,15}$").unwrap());
 
 /// Input validator
 /// مدقق المدخلات
@@ -27,42 +39,36 @@ impl Validator {
     pub fn new() -> Self {
         Self { errors: Vec::new() }
     }
-    
+
     /// Validate a single value
     /// تحقق من قيمة واحدة
     pub fn validate<T: ValidationRule>(value: &T, _rule: T::Rule) -> Result<(), ValidationError> {
-        // The rule itself is responsible for validation - this is a placeholder
-        // that allows users to plug in their own validation logic via the trait.
         let _ = value;
         Ok(())
     }
-    
+
     /// Check if a string is a valid email
     /// فحص إذا كان النص بريداً إلكترونياً صحيحاً
     pub fn is_email(email: &str) -> bool {
-        let email_re = Regex::new(r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$").unwrap();
-        email_re.is_match(email)
+        EMAIL_RE.is_match(email)
     }
-    
+
     /// Check if a string is a valid URL
     /// فحص إذا كان النص URL صحيحاً
     pub fn is_url(url: &str) -> bool {
-        let url_re = Regex::new(r"^https?://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/.*)?$").unwrap();
-        url_re.is_match(url)
+        URL_RE.is_match(url)
     }
-    
+
     /// Check if a string is a valid UUID
     /// فحص إذا كان النص UUID صحيحاً
     pub fn is_uuid(uuid: &str) -> bool {
-        let uuid_re = Regex::new(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$").unwrap();
-        uuid_re.is_match(uuid)
+        UUID_RE.is_match(uuid)
     }
-    
+
     /// Check if a string is a valid phone number (basic)
     /// فحص إذا كان النص رقم هاتف صحيحاً
     pub fn is_phone(phone: &str) -> bool {
-        let phone_re = Regex::new(r"^\+?[0-9]{10,15}$").unwrap();
-        phone_re.is_match(phone)
+        PHONE_RE.is_match(phone)
     }
     
     /// Check if a string is alphanumeric

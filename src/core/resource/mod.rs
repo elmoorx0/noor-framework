@@ -13,11 +13,13 @@ use std::collections::HashMap;
 /// API Resource trait
 pub trait ApiResource: Send + Sync {
     type Model;
-    
+
     /// Transform a model into an array
+    #[allow(non_snake_case)]
     fn toArray(&self, model: &Self::Model) -> serde_json::Value;
-    
+
     /// Transform with additional metadata
+    #[allow(non_snake_case)]
     fn toArray_with(&self, model: &Self::Model, extra: HashMap<String, serde_json::Value>) -> serde_json::Value {
         let mut data = self.toArray(model);
         if let serde_json::Value::Object(ref mut map) = data {

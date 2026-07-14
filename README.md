@@ -19,7 +19,7 @@ A high-performance, secure, fullstack MVC web framework built with **Rust** and 
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Rust](https://img.shields.io/badge/Rust-1.97+-orange.svg)](https://www.rust-lang.org/)
-[![Tests](https://img.shields.io/badge/Tests-527%20pass-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-576%20pass-brightgreen.svg)]()
 [![Build](https://img.shields.io/badge/Build-Passing-brightgreen.svg)]()
 [![Docker](https://img.shields.io/badge/Docker-Ready-blue.svg)](https://www.docker.com/)
 
@@ -27,41 +27,29 @@ A high-performance, secure, fullstack MVC web framework built with **Rust** and 
 
 ---
 
-## ✅ Fixed & Improved Version | النسخة المُصلَّحة والمُحسَّنة
+## 🌟 Features | الميزات
 
-This repository has been **fully audited, fixed, and enhanced**. All critical bugs have been resolved, missing features implemented, and the framework now has **527 passing tests**.
-
-تم **فحص هذا المستودع بالكامل وإصلاحه وتحسينه**. تم حل جميع الأخطاء الحرجة، وتنفيذ الميزات المفقودة، والآن الإطار يحتوي على **527 اختباراً ناجحاً**.
-
-### 🔧 Critical Fixes | الإصلاحات الحرجة
-
-| Issue | Status |
-|-------|--------|
-| HTTP server was a stub (no actual server) | ✅ Real Hyper+Tokio server |
-| Database was mock (returned Ok(1)) | ✅ Real sqlx (SQLite/Postgres/MySQL) |
-| Migrator didn't execute SQL | ✅ Real migrations with `_migrations` table |
-| Container deadlock (reentrant lock) | ✅ Fixed: drop lock before factory call |
-| Encryption broken (nonce encrypted in place) | ✅ Fixed: encrypt plaintext only |
-| SQL injection in table_exists | ✅ Fixed: parameterized queries |
-| Cookies never parsed from headers | ✅ Fixed: auto-parse on every request |
-| Middleware registered but never executed | ✅ Fixed: real execution in dispatch() |
-| 23 failing tests | ✅ All fixed: 527 tests pass |
-
-### 🆕 New Features | الميزات الجديدة
-
-- **Real HTTP server** with graceful shutdown, body size limits, request logging
-- **Real Database** with sqlx (SQLite/Postgres/MySQL), transactions, migrations
-- **Middleware execution** (global + route-specific): CORS, security headers, auth, rate limiting
-- **JWT authentication** middleware with `auth::register()`
-- **Rate limiting** middleware with `throttle::register()`
+- **HTTP/HTTPS server** with TLS support, HTTP/2, graceful shutdown
+- **Database ORM** with sqlx (SQLite/Postgres/MySQL), transactions, migrations
+- **Middleware** (global + route-specific): CORS, security headers, auth, rate limiting
+- **JWT authentication** with RBAC role-based access control
+- **Rate limiting** middleware
 - **Model CRUD** operations (`ModelQueries` trait)
 - **Static file serving** with ETag, Range requests, path traversal prevention
 - **File upload** module with validation and sanitization
-- **Response compression** (Brotli/Gzip) integrated into server
+- **Response compression** (Brotli/Gzip/Deflate)
 - **Cookie parsing** and session management
 - **Template rendering** with Handlebars
-- **CLI commands**: `serve` (real server), `migrate` (real SQL), `make:migration`
+- **CLI commands**: `serve`, `migrate`, `make:migration`, `build`, `test`, `routes`
 - **QueryBuilder** bound to Database (fetch, first, count, execute)
+- **WebSocket** server with full upgrade support
+- **GraphQL** resolver with recursive descent parser
+- **SMTP** mail with TLS/SSL/STARTTLS and attachments
+- **Image processing** with resize, convert, watermark
+- **Health checks** for database, disk, memory
+- **OAuth2** social login (Google, GitHub, etc.)
+- **API Gateway** with proxy support
+- **Cron scheduler** with real cron expression parsing
 
 ---
 

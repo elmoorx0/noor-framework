@@ -8,7 +8,6 @@
 // ============================================================
 
 use serde::{Serialize, Deserialize};
-use std::collections::HashMap;
 
 /// DTO trait
 pub trait Dto: Serialize + for<'de> Deserialize<'de> + Send + Sync {

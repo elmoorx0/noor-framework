@@ -13,7 +13,6 @@ use std::sync::Arc;
 use parking_lot::RwLock;
 use handlebars::{Handlebars, Context, RenderContext, HelperResult, Output, Helper};
 use serde::Serialize;
-use crate::NoorResult;
 
 /// View engine for rendering templates
 /// محرك العرض لتصيير القوالب

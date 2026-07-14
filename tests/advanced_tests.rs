@@ -6,7 +6,7 @@
 // ============================================================
 
 use noor::{
-    core::plugins::{PluginManager, Plugin, PluginInfo, DebugPlugin, StatsPlugin},
+    core::plugins::{PluginManager, DebugPlugin, StatsPlugin},
     core::metrics::{MetricsRegistry, AppMetrics, Counter, Gauge, Histogram, Timer},
     core::storage::{LocalStorage, Storage, StorageManager, Visibility},
     core::pagination::{Pagination, PaginatedResult, PaginationParams, Sort, SortDirection},
@@ -335,13 +335,20 @@ fn test_pagination_params_from_query() {
 #[test]
 fn test_health_checker_all_healthy() {
     let checker = HealthChecker::new();
-    
+
     checker.register("database", || health_checks::database());
     checker.register("cache", || health_checks::cache());
-    
+
     let report = checker.check_all();
-    
-    assert_eq!(report.status, HealthStatus::Healthy);
+
+    // P1 fix: `health_checks::database()` now returns `Degraded`
+    // (instead of `Healthy`) because it is called without a real
+    // `Database` handle. The overall report status reflects the
+    // worst individual check.
+    //
+    // `http_status()` returns 200 for both `Healthy` and `Degraded`
+    // (only `Unhealthy` maps to 503), so that assertion still holds.
+    assert_eq!(report.status, HealthStatus::Degraded);
     assert_eq!(report.checks.len(), 2);
     assert_eq!(report.http_status(), 200);
 }

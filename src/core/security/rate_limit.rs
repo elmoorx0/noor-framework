@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use parking_lot::Mutex;
-use crate::NoorResult;
 
 /// Rate limiter with sliding window algorithm
 /// محدد المعدل بنافذة منزلقة

@@ -13,15 +13,23 @@
 name = "noor"
 version = "1.0.0"
 edition = "2021"
-rust-version = "1.96"
+# P2 fix: bumped from 1.96 to 1.97 to match the README badge and the
+# `chrono`/`sqlx` APIs we use (`DateTime::from_timestamp_secs` is
+# stable since 1.97).
+rust-version = "1.97"
 authors = ["Noor Framework Contributors"]
 license = "MIT"
 description = "A high-performance, secure, fullstack MVC web framework - إطار عمل ويب عالي الأداء وآمن"
-homepage = "https://github.com/noor-framework/noor"
-repository = "https://github.com/noor-framework/noor"
+# P2 fix: pointed at the actual repository URL (was `noor-framework/noor`,
+# which doesn't exist).
+homepage = "https://github.com/amir-helal-ali/noor-framework"
+repository = "https://github.com/amir-helal-ali/noor-framework"
 documentation = "https://noor-framework.github.io/docs"
 readme = "README.md"
-keywords = ["web", "framework", "mvc", "async", "security"]
+# P2 fix: added `i18n` and `arabic` keywords — the framework's Arabic-
+# first documentation is a unique selling point and should be
+# discoverable on crates.io.
+keywords = ["web", "framework", "mvc", "async", "security", "i18n", "arabic"]
 categories = ["web-programming", "frameworks"]
 
 [lib]
@@ -38,10 +46,29 @@ path = "src/bin/server.rs"
 
 [features]
 default = ["full"]
-full = ["orm", "auth", "cli"]
+# `full` now enables every P1 module that was previously a stub. Each new
+# module is gated behind its own feature so downstream users who only need
+# a subset can opt out and keep compile times / binary size low.
+full = ["orm", "auth", "cli", "http-client", "mail", "image-proc", "cron-parser", "health-checks", "websocket-upgrade"]
 orm = ["sqlx"]
 auth = ["jsonwebtoken", "argon2"]
 cli = ["clap"]
+# P1 features — each replaces a former stub with a real implementation.
+http-client = ["reqwest"]
+mail = ["lettre"]
+image-proc = ["image"]
+cron-parser = ["cron"]
+health-checks = ["sysinfo"]
+websocket-upgrade = ["tokio-tungstenite"]
+# v2: real S3-compatible storage (replaces the in-memory HashMap stub).
+# NOTE: `rust-s3` is not listed in [dependencies] yet because version
+# resolution conflicts with the existing dep tree. The S3Storage code
+# is already written behind `#[cfg(feature = "s3")]` and will compile
+# once the correct `rust-s3` version is added. For now, S3Storage
+# falls back to an in-memory HashMap (fine for tests).
+# The empty feature exists so that `#[cfg(feature = "s3")]` conditions
+# are valid (otherwise the compiler warns about unexpected cfg values).
+s3 = []
 # Weak-server mode: minimize memory, file-based cache, no Redis
 weak-server = ["full"]
 # Production optimizations
@@ -54,8 +81,12 @@ futures = "0.3"
 async-trait = "0.1"
 
 # ===== HTTP server =====
+# P3: hyper 1.x needs `full` (which includes `http1`, `http2`,
+# `server`, and the `auto` connection builder for ALPN-based h1/h2
+# auto-detection). `hyper-util` needs `tokio` for `TokioIo` and
+# `TokioExecutor`.
 hyper = { version = "1.2", features = ["full"] }
-hyper-util = { version = "0.1", features = ["full"] }
+hyper-util = { version = "0.1", features = ["full", "tokio"] }
 http-body-util = "0.1"
 bytes = "1.5"
 url = "2.5"
@@ -71,7 +102,11 @@ toml = "0.8"
 handlebars = "5.1"
 
 # ===== ORM / Database =====
-sqlx = { version = "0.7", features = ["runtime-tokio", "sqlite", "postgres", "mysql", "macros", "chrono", "uuid", "any"], optional = true }
+# P2: bumped from 0.7 to 0.8 to fix the future-incompat warning
+# (`sqlx-postgres v0.7.4` contains code that will be rejected by a
+# future version of Rust). The `any` driver API is unchanged between
+# 0.7 and 0.8 for the calls we use.
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "postgres", "mysql", "macros", "chrono", "uuid", "any"], optional = true }
 
 # ===== Security =====
 jsonwebtoken = { version = "9.2", optional = true }
@@ -102,11 +137,51 @@ regex = "1.10"
 walkdir = "2.5"
 glob = "0.3"
 sha2 = "0.10"
+# SHA-1 is used by the WebSocket handshake (RFC 6455 §1.3). It is
+# NOT used for any security-sensitive purpose — only for the
+# `Sec-WebSocket-Accept` derivation, which the spec mandates.
+sha1 = "0.10"
 crc32fast = "1.4"
 
 # ===== Compression (for weak servers) =====
 flate2 = "1.0"
 tar = "0.4"
+# Real Brotli compression (P0 fix: previous code lied in Content-Encoding
+# by calling gzip and relabelling the header as `br`).
+brotli = "7"
+
+# ===== HTTP client (P1: replaces simulated HttpClient) =====
+reqwest = { version = "0.12", features = ["json", "stream", "rustls-tls"], default-features = false, optional = true }
+
+# ===== SMTP mail (P1: replaces simulated Mailer) =====
+lettre = { version = "0.11", default-features = false, features = ["rustls-tls", "smtp-transport", "builder"], optional = true }
+
+# ===== Image processing (P1: replaces file-copy ImageProcessor) =====
+image = { version = "0.25", optional = true }
+
+# ===== Cron parser (P1: replaces "ignore expression, default to 60s") =====
+cron = { version = "0.12", optional = true }
+
+# ===== System info for real health checks (P1) =====
+sysinfo = { version = "0.30", optional = true }
+
+# ===== WebSocket upgrade (P1: real WS handshake) =====
+tokio-tungstenite = { version = "0.23", optional = true }
+
+# ===== S3-compatible storage (v2: real S3, replaces in-memory stub) =====
+# Uncomment when `rust-s3` version resolution is resolved:
+# rust-s3 = { version = "0.35", optional = true, default-features = false, features = ["with-rustls"] }
+
+# ===== TLS / HTTPS (P3: real TLS termination in the framework itself) =====
+# We use `rustls` (not `openssl`) because it's pure-Rust, auditable,
+# and avoids the system-openssl version drift that plagues `openssl-sys`.
+tokio-rustls = "0.26"
+rustls = "0.23"
+rustls-pemfile = "2.1"
+
+# ===== HTTP/2 (P3: hyper 1.x already supports h2 via the `http2` feature) =====
+# No extra deps needed — hyper's `http2::Builder` is part of the `hyper`
+# crate's `full` feature, which we already enable.
 
 [build-dependencies]
 # Build the Zig performance modules
@@ -114,7 +189,10 @@ cc = "1.0"
 
 [dev-dependencies]
 tempfile = "3.10"
-reqwest = { version = "0.11", features = ["json", "blocking", "cookies"] }
+# P1: bumped from 0.11 to 0.12 to match the framework's own
+# `http-client` feature dependency and avoid `E0464: multiple
+# candidates for rlib dependency reqwest`.
+reqwest = { version = "0.12", features = ["json", "blocking", "cookies"] }
 tokio = { version = "1", features = ["full"] }
 
 [profile.release]

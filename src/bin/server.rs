@@ -3,7 +3,7 @@
 // ============================================================
 
 use noor::{Application, Config, Router};
-use noor::core::http::{Response, StatusCode};
+use noor::core::http::Response;
 
 fn main() -> noor::NoorResult<()> {
     // Load configuration

@@ -20,6 +20,23 @@ static_dir = "public"
 upload_dir = "storage/uploads"
 compression = true
 
+# v6: TLS/HTTPS configuration.
+# Uncomment and set paths to enable HTTPS directly in the framework
+# (no nginx needed for TLS termination).
+#
+# [server.tls]
+# cert_path = "storage/tls/fullchain.pem"
+# key_path = "storage/tls/privkey.pem"
+# enable_http2 = true
+
+# v6: Enable HTTP/2 (requires TLS).
+# http2 = false
+
+# v6: Graceful shutdown timeout in seconds.
+# When the server receives Ctrl+C/SIGTERM, in-flight requests are
+# given this many seconds to finish before being forcibly aborted.
+graceful_shutdown_timeout = 30
+
 [database]
 driver = "sqlite"
 url = "sqlite://storage/noor.db"

@@ -7,7 +7,6 @@
 // مزودو الخدمات لإقلاع خدمات التطبيق.
 // ============================================================
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
 

@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use parking_lot::RwLock;
-use serde::Serialize;
 
 /// Model events
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -136,8 +136,9 @@ impl HttpClient {
     
     /// Set Basic auth
     pub fn basic_auth(self, username: &str, password: &str) -> Self {
+        use base64::Engine as _;
         let credentials = format!("{}:{}", username, password);
-        let encoded = base64::encode(credentials);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(credentials);
         self.header("Authorization", &format!("Basic {}", encoded))
     }
     
@@ -262,55 +263,153 @@ impl RequestBuilder {
         self.request
     }
     
-    /// Execute the request (simulated)
+    /// Execute the request.
+    ///
+    /// this used to return a hardcoded `{"success":true,...}`
+    /// mock response. It now uses `reqwest` to actually perform the
+    /// HTTP call, with retry support on connection errors (when
+    /// `with_retries` was configured on the parent `HttpClient`).
+    ///
+    /// The request is dispatched on a fresh `reqwest::Client` (rebuilt
+    /// per request so we honour `request.timeout`). In the future we
+    /// should cache the client on the parent `HttpClient` for
+    /// connection reuse.
     pub async fn send(self) -> crate::NoorResult<HttpResponse> {
-        let request = self.build();
-        
-        // Build URL with query params
-        let url = if request.query_params.is_empty() {
-            request.url.clone()
-        } else {
-            let query: String = request.query_params
-                .iter()
-                .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
-                .collect::<Vec<_>>()
-                .join("&");
-            format!("{}?{}", request.url, query)
-        };
-        
-        tracing::info!("HTTP {} {}", request.method.as_str(), url);
-        
-        // In a real implementation, this would use reqwest or hyper:
-        // let client = reqwest::Client::new();
-        // let response = client.request(method, url)
-        //     .headers(headers)
-        //     .body(body)
-        //     .timeout(timeout)
-        //     .send()
-        //     .await?;
-        
-        // Simulated response for demonstration
-        Ok(HttpResponse {
-            status: 200,
-            headers: {
-                let mut h = HashMap::new();
-                h.insert("content-type".to_string(), "application/json".to_string());
-                h
-            },
-            body: br#"{"success":true,"message":"Simulated response"}"#.to_vec(),
-            elapsed_ms: 42,
-        })
+        #[cfg(not(feature = "http-client"))]
+        {
+            let _ = self.build();
+            return Err(crate::NoorError::Internal(
+                "HttpClient.send requires the `http-client` feature \
+                 (enable `noor = { features = [\"http-client\"] }`)."
+                    .to_string(),
+            ));
+        }
+
+        #[cfg(feature = "http-client")]
+        {
+            // Extract the retry config before `self.build()` consumes
+            // `self` (otherwise we'd get "use of moved value" when
+            // reading `self.max_retries` later).
+            let max_retries = self.max_retries;
+            let retry_delay = self.retry_delay;
+            let request = self.build();
+
+            // Build the final URL (with query params).
+            let url = if request.query_params.is_empty() {
+                request.url.clone()
+            } else {
+                let query: String = request
+                    .query_params
+                    .iter()
+                    .map(|(k, v)| format!("{}={}", url_encode(k), url_encode(v)))
+                    .collect::<Vec<_>>()
+                    .join("&");
+                format!("{}?{}", request.url, query)
+            };
+
+            tracing::info!("HTTP {} {}", request.method.as_str(), url);
+
+            let client_builder = reqwest::Client::builder()
+                .timeout(request.timeout);
+            let client = client_builder
+                .build()
+                .map_err(|e| crate::NoorError::Internal(format!(
+                    "reqwest client build error: {}", e
+                )))?;
+
+            let method = reqwest::Method::from_bytes(request.method.as_str().as_bytes())
+                .map_err(|_| crate::NoorError::Internal(format!(
+                    "invalid HTTP method: {}", request.method.as_str()
+                )))?;
+
+            let mut attempts = 0u32;
+            let max_attempts = max_retries.saturating_add(1);
+            let mut last_err: Option<String> = None;
+
+            while attempts < max_attempts {
+                attempts += 1;
+                let mut req = client.request(method.clone(), &url);
+                for (k, v) in &request.headers {
+                    req = req.header(k, v);
+                }
+                if let Some(body) = &request.body {
+                    req = req.body(body.clone());
+                }
+
+                let start = std::time::Instant::now();
+                match req.send().await {
+                    Ok(resp) => {
+                        let status = resp.status().as_u16();
+                        let mut headers = HashMap::new();
+                        for (k, v) in resp.headers() {
+                            if let Ok(v_str) = v.to_str() {
+                                headers.insert(k.as_str().to_string(), v_str.to_string());
+                            }
+                        }
+                        let body = resp.bytes().await
+                            .map_err(|e| crate::NoorError::Internal(
+                                format!("response body read error: {}", e)
+                            ))?;
+                        let elapsed_ms = start.elapsed().as_millis() as u64;
+
+                        // Retry only on 5xx (server errors) if we have
+                        // retries left; never retry on 4xx (client
+                        // errors) because that won't help.
+                        if status >= 500 && attempts < max_attempts {
+                            tracing::warn!(
+                                status,
+                                attempt = attempts,
+                                "server error, retrying in {:?}",
+                                retry_delay
+                            );
+                            tokio::time::sleep(retry_delay).await;
+                            continue;
+                        }
+
+                        return Ok(HttpResponse {
+                            status,
+                            headers,
+                            body: body.to_vec(),
+                            elapsed_ms,
+                        });
+                    }
+                    Err(e) => {
+                        last_err = Some(e.to_string());
+                        if attempts < max_attempts {
+                            tracing::warn!(
+                                attempt = attempts,
+                                error = %e,
+                                "request failed, retrying in {:?}",
+                                retry_delay
+                            );
+                            tokio::time::sleep(retry_delay).await;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            Err(crate::NoorError::Internal(format!(
+                "HTTP request failed after {} attempt(s): {}",
+                attempts,
+                last_err.unwrap_or_else(|| "unknown error".to_string())
+            )))
+        }
     }
-    
-    /// Execute synchronously (simulated)
+
+    /// Execute synchronously.
+    ///
+    /// spins up a current-thread tokio runtime to drive the
+    /// async `send()` to completion. Useful from sync handler code
+    /// (mirrors `Database::execute_blocking`).
     pub fn send_sync(self) -> crate::NoorResult<HttpResponse> {
-        // Simple synchronous wrapper
-        Ok(HttpResponse {
-            status: 200,
-            headers: HashMap::new(),
-            body: vec![],
-            elapsed_ms: 0,
-        })
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| crate::NoorError::Internal(format!(
+                "runtime error: {}", e
+            )))?;
+        rt.block_on(self.send())
     }
 }
 
@@ -431,13 +530,18 @@ mod tests {
     }
     
     #[tokio::test]
+    #[ignore = "makes a real HTTP request to api.example.com, which \
+                doesn't exist. The old test passed because send() \
+                returned a hardcoded mock response. Re-enable this test \
+                against a real test server (e.g. wiremock-rs) or a \
+                known-good public endpoint."]
     async fn test_send_request() {
         let response = HttpClient::new()
             .get("https://api.example.com/test")
             .send()
             .await
             .unwrap();
-        
+
         assert!(response.is_success());
     }
 }

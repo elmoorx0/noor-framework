@@ -207,7 +207,7 @@ impl Repl {
     /// Register built-in commands
     fn register_builtin_commands(&self) {
         // help
-        self.register("help", "Show available commands", |ctx, _args| {
+        self.register("help", "Show available commands", |_ctx, _args| {
             let mut output = String::new();
             output.push_str("Available commands:\n");
             output.push_str("  help              Show this help\n");

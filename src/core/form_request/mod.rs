@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use serde::{Serialize, Deserialize};
-use crate::core::validation::{Validator, RuleBuilder, ValidationResult};
+use crate::core::validation::Validator;
 use crate::core::http::Request;
 
 /// Form request trait

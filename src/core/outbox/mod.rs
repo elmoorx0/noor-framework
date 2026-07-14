@@ -327,7 +327,7 @@ mod tests {
         
         let processor = OutboxProcessor::new(store.clone());
         
-        let processed = processor.process_batch(|msg| {
+        let processed = processor.process_batch(|_msg| {
             Ok(())
         });
         

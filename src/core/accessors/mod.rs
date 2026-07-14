@@ -163,7 +163,7 @@ impl AttributeManager {
 
 /// Common accessor/mutator patterns
 pub mod common {
-    use super::*;
+    
     
     /// Hash password mutator
     pub fn password_mutator() -> impl Fn(&serde_json::Value) -> serde_json::Value + Send + Sync + 'static {

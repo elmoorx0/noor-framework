@@ -12,7 +12,6 @@
 
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::Arc;
 use parking_lot::RwLock;
 use base64::Engine as _;
@@ -49,8 +48,14 @@ pub struct Jwt {
     audience: String,
     access_token_expiry: i64,
     refresh_token_expiry: i64,
-    /// Blacklisted tokens (for logout/revocation)
-    blacklist: Arc<RwLock<HashSet<String>>>,
+    /// Blacklisted tokens (for logout/revocation).
+    ///
+    /// maps the raw token string to its `exp` claim so that
+    /// `clean_blacklist` can evict entries whose underlying JWT has
+    /// already expired, instead of nuking the whole set when it grows
+    /// past 10 000 (the old behavior silently resurrected
+    /// recently-revoked tokens).
+    blacklist: Arc<RwLock<std::collections::HashMap<String, i64>>>,
 }
 
 impl Jwt {
@@ -63,7 +68,7 @@ impl Jwt {
             audience: audience.to_string(),
             access_token_expiry: 3600, // 1 hour
             refresh_token_expiry: 86400 * 7, // 7 days
-            blacklist: Arc::new(RwLock::new(HashSet::new())),
+            blacklist: Arc::new(RwLock::new(std::collections::HashMap::new())),
         }
     }
     
@@ -115,30 +120,41 @@ impl Jwt {
     /// التحقق وفك تشفير الرمز
     pub fn verify(&self, token: &str) -> crate::NoorResult<Claims> {
         // Check blacklist
-        if self.blacklist.read().contains(token) {
+        if self.blacklist.read().contains_key(token) {
             return Err(crate::NoorError::Auth("Token has been revoked".to_string()));
         }
-        
+
         let claims = self.decode(token)?;
-        
+
         // Check expiration
         let now = Utc::now().timestamp();
         if claims.exp < now {
             return Err(crate::NoorError::Auth("Token has expired".to_string()));
         }
-        
+
         // Check issuer
         if claims.iss != self.issuer {
             return Err(crate::NoorError::Auth("Invalid token issuer".to_string()));
         }
-        
+
         Ok(claims)
     }
-    
-    /// Revoke a token (add to blacklist)
-    /// إلغاء رمز (إضافته للقائمة السوداء)
+
+    /// Revoke a token (add to blacklist).
+    ///
+    /// decode the token (without verifying signature) to extract
+    /// its `exp` claim, then stash it alongside the raw token string so
+    /// `clean_blacklist` can evict the entry once the underlying JWT has
+    /// expired. If the token cannot be decoded (malformed, garbage), we
+    /// still blacklist it with a conservative far-future expiry.
     pub fn revoke(&self, token: &str) {
-        self.blacklist.write().insert(token.to_string());
+        let exp = self
+            .decode(token)
+            .map(|c| c.exp)
+            .unwrap_or_else(|_| Utc::now().timestamp() + 365 * 86400);
+        self.blacklist
+            .write()
+            .insert(token.to_string(), exp);
     }
     
     /// Encode claims to a JWT string
@@ -181,17 +197,28 @@ impl Jwt {
         Ok(claims)
     }
     
-    /// Clean expired tokens from blacklist
-    /// تنظيف الرموز المنتهية من القائمة السوداء
+    /// Clean expired tokens from the blacklist.
+    ///
+    /// iterates over every entry and drops the ones whose `exp`
+    /// claim is in the past. The previous implementation cleared the
+    /// *entire* blacklist once it crossed 10 000 entries, silently
+    /// resurrecting recently-revoked tokens.
     pub fn clean_blacklist(&self) {
         let now = Utc::now().timestamp();
-        let blacklist = self.blacklist.read();
-        // In a real implementation, we'd need to decode each token to check expiry
-        // For now, we just keep the blacklist bounded
-        if blacklist.len() > 10000 {
-            drop(blacklist);
-            self.blacklist.write().clear();
-        }
+        self.blacklist
+            .write()
+            .retain(|_, exp| *exp > now);
+    }
+
+    /// Returns the current size of the blacklist.
+    pub fn blacklist_size(&self) -> usize {
+        self.blacklist.read().len()
+    }
+
+    /// Wipe the blacklist entirely. Use with care: every revoked token
+    /// becomes valid again until its natural `exp` is reached.
+    pub fn clear_blacklist(&self) {
+        self.blacklist.write().clear();
     }
 }
 

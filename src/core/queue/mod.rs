@@ -271,19 +271,52 @@ impl Queue {
         Ok(false)
     }
     
-    /// Start the queue worker (process jobs continuously)
-    /// تشغيل عامل الطابور
+    /// Start the queue worker (process jobs continuously).
+    ///
+    /// the worker now actually calls `process_next()` in its
+    /// loop (the previous implementation just slept in a hot loop
+    /// without ever calling `process_next`, so jobs piled up in
+    /// `pending` forever). Errors from individual jobs are logged via
+    /// `tracing::error!` and swallowed so the worker doesn't die on a
+    /// single bad handler.
     pub fn start_worker(&self, poll_interval_ms: u64) {
         *self.running.lock() = true;
-        
+
         let pending = self.pending.clone();
+        let failed = self.failed.clone();
+        let completed = self.completed.clone();
+        let handlers = self.handlers.clone();
+        let storage_dir = self.storage_dir.clone();
         let running = self.running.clone();
-        
+
         std::thread::spawn(move || {
+            let queue = Queue {
+                pending,
+                failed,
+                completed,
+                handlers,
+                storage_dir,
+                running: running.clone(),
+            };
+
             while *running.lock() {
-                // Try to process one job
-                // In a real implementation, this would use async
-                std::thread::sleep(std::time::Duration::from_millis(poll_interval_ms));
+                match queue.process_next() {
+                    Ok(true) => continue,
+                    Ok(false) => {
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            poll_interval_ms,
+                        ));
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            error = %e,
+                            "queue worker: process_next failed"
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(
+                            poll_interval_ms,
+                        ));
+                    }
+                }
             }
         });
     }

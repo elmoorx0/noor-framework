@@ -80,7 +80,7 @@ impl KeyRotationManager {
     }
     
     /// Add a key to the manager
-    fn add_key(&self, mut key: EncryptionKey) -> crate::NoorResult<String> {
+    fn add_key(&self, key: EncryptionKey) -> crate::NoorResult<String> {
         // Mark existing active key as previous
         let active_id = self.active_key_id.read().clone();
         

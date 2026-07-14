@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use sqlx::any::{
-    install_default_drivers, Any, AnyArguments, AnyPoolOptions, AnyRow,
+    install_default_drivers, Any, AnyPoolOptions, AnyRow,
 };
 use sqlx::Column;
 use sqlx::Pool;
@@ -186,7 +186,7 @@ impl Database {
     }
 
     /// Begin a real database transaction.
-    pub async fn begin_transaction(&self) -> crate::NoorResult<Transaction> {
+    pub async fn begin_transaction(&self) -> crate::NoorResult<Transaction<'_>> {
         let tx = self
             .pool
             .begin()

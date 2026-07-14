@@ -3,7 +3,6 @@
 // ============================================================
 
 use std::path::{Path, PathBuf};
-use std::io::Write;
 use std::sync::Arc;
 use parking_lot::RwLock;
 use flate2::write::GzEncoder;

@@ -7,8 +7,6 @@
 // تعليم السجلات كمحذوفة بدلاً من حذفها فعلياً.
 // ============================================================
 
-use std::sync::Arc;
-use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
 
 /// Soft delete trait

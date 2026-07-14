@@ -9,8 +9,6 @@
 // ============================================================
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use parking_lot::RwLock;
 use serde::{Serialize, Deserialize};
 
 /// OpenAPI specification

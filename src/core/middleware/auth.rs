@@ -4,16 +4,33 @@
 
 use std::sync::Arc;
 use crate::core::http::{Request, Response, StatusCode};
-use crate::core::auth::Jwt;
+use crate::core::auth::{Jwt, Rbac};
 
 /// Authentication middleware
+///
+/// optionally carries an `Arc<Rbac>` so that
+/// `require_permission()` can actually enforce permissions (previously
+/// a stub that returned `Ok(info)` for any authenticated user).
 pub struct AuthMiddleware {
     jwt: Arc<Jwt>,
+    rbac: Option<Arc<Rbac>>,
 }
 
 impl AuthMiddleware {
     pub fn new(jwt: Arc<Jwt>) -> Self {
-        Self { jwt }
+        Self { jwt, rbac: None }
+    }
+
+    /// Attach an RBAC manager so `require_permission()` enforces
+    /// permissions instead of just checking authentication.
+    pub fn with_rbac(mut self, rbac: Arc<Rbac>) -> Self {
+        self.rbac = Some(rbac);
+        self
+    }
+
+    /// Set the RBAC manager on an existing middleware (builder-style).
+    pub fn set_rbac(&mut self, rbac: Arc<Rbac>) {
+        self.rbac = Some(rbac);
     }
     
     /// Verify the request is authenticated
@@ -43,15 +60,42 @@ impl AuthMiddleware {
         }
     }
     
-    /// Require a specific permission
-    pub fn require_permission(&self, request: &Request, permission: &str) -> Result<AuthInfo, Response> {
+    /// Require a specific permission.
+    ///
+    /// when an RBAC manager is attached, the user's permissions
+    /// are checked and a `403 Forbidden` response is returned if the
+    /// user lacks the required permission. Without RBAC, the middleware
+    /// falls back to authentication-only and logs a warning.
+    pub fn require_permission(
+        &self,
+        request: &Request,
+        permission: &str,
+    ) -> Result<AuthInfo, Response> {
         let info = self.require_auth(request)?;
-        
-        // In a full implementation, check RBAC here
-        // For now, we just check if user has any of the required roles
-        // rbac.can(&info.user_id, permission)
-        
-        Ok(info)
+
+        match &self.rbac {
+            Some(rbac) => {
+                if rbac.can(&info.user_id, permission) {
+                    Ok(info)
+                } else {
+                    Err(Self::forbidden_response(&format!(
+                        "User '{}' lacks permission '{}'",
+                        info.user_id, permission
+                    )))
+                }
+            }
+            None => {
+                tracing::warn!(
+                    user_id = %info.user_id,
+                    permission = %permission,
+                    "AuthMiddleware.require_permission called without an RBAC \
+                     manager attached; falling back to authentication-only. \
+                     Attach RBAC via AuthMiddleware::with_rbac() to enforce \
+                     permissions."
+                );
+                Ok(info)
+            }
+        }
     }
     
     /// Create an unauthorized response
